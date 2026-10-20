@@ -78,6 +78,5 @@ augroup MarkdownPreview
   autocmd VimResized * call ResizeMarkdownPreview()
 augroup END
 
-" Command and mapping
+" Command
 command! MarkdownPreviewToggle call ToggleMarkdownPreview()
-nnoremap mp :MarkdownPreviewToggle<CR>
