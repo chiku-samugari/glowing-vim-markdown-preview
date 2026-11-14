@@ -65,6 +65,7 @@ cp markdown-preview.vim ~/.config/nvim/plugin/
 
 ### Commands
 - `:MarkdownPreviewToggle` - Toggle the markdown preview
+- `:InPlaceMarkdownPreviewToggle` - Toggle the preview in the current window (no split); the preview replaces the markdown buffer, and toggling again brings it back
 
 ### In Preview Window
 - `q` - Close the preview and return to your markdown file

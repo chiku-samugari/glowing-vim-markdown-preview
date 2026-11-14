@@ -59,6 +59,78 @@ function! ToggleMarkdownPreview()
   endif
 endfunction
 
+" ========== In-place preview (no split) ==========
+
+" Replace the current window's content with the preview, and switch back to
+" the markdown buffer when toggled again.
+function! ToggleMarkdownPreviewInPlace()
+  " Already showing an in-place preview: go back to the source buffer
+  if get(b:, 'is_markdown_preview_inplace', 0)
+    let l:preview_bufnr = bufnr('%')
+    let l:source_bufnr = b:markdown_preview_source_bufnr
+    let l:view = b:markdown_preview_source_view
+
+    if bufexists(l:source_bufnr)
+      execute 'buffer! ' . l:source_bufnr
+      call winrestview(l:view)
+    endif
+    " Normally already wiped by bufhidden=wipe; this covers the leftovers
+    if bufexists(l:preview_bufnr)
+      execute 'bwipeout! ' . l:preview_bufnr
+    endif
+    return
+  endif
+
+  let l:source_bufnr = bufnr('%')
+  let l:view = winsaveview()
+  let l:content = getline(1, '$')
+
+  if executable('glow') && has('terminal')
+    let l:temp_file = tempname() . '.md'
+    call writefile(l:content, l:temp_file)
+
+    " Render in a hidden terminal first, so the window is swapped only once
+    " the output is complete
+    let l:preview_bufnr = term_start(
+          \ ['glow', '-s', 'dark', '-w', string(max([winwidth(0) - 4, 20])), l:temp_file],
+          \ {'hidden': 1, 'term_cols': winwidth(0), 'term_rows': winheight(0),
+          \  'term_name': 'Markdown Preview [' . bufname('%') . ']'})
+    if l:preview_bufnr == 0
+      call delete(l:temp_file)
+      echoerr 'MarkdownPreview: failed to start glow'
+      return
+    endif
+
+    " Wait for glow to finish (give up after 5 seconds)
+    let l:start = reltime()
+    while term_getstatus(l:preview_bufnr) =~# 'running' && reltimefloat(reltime(l:start)) < 5.0
+      call term_wait(l:preview_bufnr, 20)
+    endwhile
+    call term_wait(l:preview_bufnr, 20)
+    call delete(l:temp_file)
+
+    " 'hide' keeps the source buffer loaded even when it has unsaved changes
+    execute 'hide buffer ' . l:preview_bufnr
+    tnoremap <buffer> q <C-\><C-n>:call ToggleMarkdownPreviewInPlace()<CR>
+  else
+    " Basic fallback - show the raw content in a scratch buffer
+    hide enew
+    setlocal buftype=nofile noswapfile nobuflisted
+    call setline(1, l:content)
+    setlocal ft=markdown readonly nomodifiable
+  endif
+
+  " Wipe the preview whenever it is no longer displayed
+  setlocal bufhidden=wipe nobuflisted
+  normal! gg
+
+  let b:is_markdown_preview_inplace = 1
+  let b:markdown_preview_source_bufnr = l:source_bufnr
+  let b:markdown_preview_source_view = l:view
+
+  nnoremap <buffer> q :call ToggleMarkdownPreviewInPlace()<CR>
+endfunction
+
 " Auto-resize preview when window is resized
 function! ResizeMarkdownPreview()
   for winnr in range(1, winnr('$'))
@@ -80,3 +152,4 @@ augroup END
 
 " Command
 command! MarkdownPreviewToggle call ToggleMarkdownPreview()
+command! InPlaceMarkdownPreviewToggle call ToggleMarkdownPreviewInPlace()
