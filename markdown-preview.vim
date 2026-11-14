@@ -20,6 +20,14 @@ function! s:GlowCommand(win_width, file)
   return ['glow', '-s', 'dark', '-w', string(max([a:win_width - 4, 20])), a:file]
 endfunction
 
+" Turn the current (new, empty) buffer into a read-only scratch buffer that
+" shows the raw markdown lines
+function! s:SetupFallbackBuffer(content)
+  setlocal buftype=nofile noswapfile nobuflisted
+  call setline(1, a:content)
+  setlocal ft=markdown readonly nomodifiable
+endfunction
+
 function! ToggleMarkdownPreview()
   " Check if preview window exists
   for winnr in range(1, winnr('$'))
@@ -42,10 +50,11 @@ function! ToggleMarkdownPreview()
   " No preview found, create one
   let l:source_winnr = winnr()
   let l:width = float2nr(&columns * 0.5)
+  let l:content = getline(1, '$')
   
   if s:GlowAvailable()
     " Create terminal directly with glow
-    let l:temp_file = s:WriteTempMarkdown(getline(1, '$'))
+    let l:temp_file = s:WriteTempMarkdown(l:content)
     
     execute 'rightbelow vertical terminal ' . join(s:GlowCommand(l:width, l:temp_file), ' ')
     execute 'vertical resize ' . l:width
@@ -60,10 +69,7 @@ function! ToggleMarkdownPreview()
     execute 'rightbelow vnew'
     execute 'vertical resize ' . l:width
     
-    setlocal buftype=nofile noswapfile nobuflisted
-    let l:content = getbufline('#', 1, '$')
-    call setline(1, l:content)
-    setlocal ft=markdown readonly nomodifiable
+    call s:SetupFallbackBuffer(l:content)
   endif
   
   " Mark this window as preview and store source
@@ -132,9 +138,7 @@ function! ToggleMarkdownPreviewInPlace()
   else
     " Basic fallback - show the raw content in a scratch buffer
     hide enew
-    setlocal buftype=nofile noswapfile nobuflisted
-    call setline(1, l:content)
-    setlocal ft=markdown readonly nomodifiable
+    call s:SetupFallbackBuffer(l:content)
   endif
 
   " Wipe the preview whenever it is no longer displayed
