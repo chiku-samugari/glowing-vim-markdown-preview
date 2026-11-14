@@ -7,6 +7,13 @@ function! s:GlowAvailable()
   return executable('glow') && has('terminal')
 endfunction
 
+" Write the given lines to a temporary markdown file and return its path
+function! s:WriteTempMarkdown(content)
+  let l:temp_file = tempname() . '.md'
+  call writefile(a:content, l:temp_file)
+  return l:temp_file
+endfunction
+
 function! ToggleMarkdownPreview()
   " Check if preview window exists
   for winnr in range(1, winnr('$'))
@@ -32,9 +39,7 @@ function! ToggleMarkdownPreview()
   
   if s:GlowAvailable()
     " Create terminal directly with glow
-    let l:temp_file = tempname() . '.md'
-    let l:content = getline(1, '$')
-    call writefile(l:content, l:temp_file)
+    let l:temp_file = s:WriteTempMarkdown(getline(1, '$'))
     
     execute 'rightbelow vertical terminal glow -s dark -w ' . (l:width - 4) . ' ' . l:temp_file
     execute 'vertical resize ' . l:width
@@ -93,8 +98,7 @@ function! ToggleMarkdownPreviewInPlace()
   let l:content = getline(1, '$')
 
   if s:GlowAvailable()
-    let l:temp_file = tempname() . '.md'
-    call writefile(l:content, l:temp_file)
+    let l:temp_file = s:WriteTempMarkdown(l:content)
 
     " Render in a hidden terminal first, so the window is swapped only once
     " the output is complete
