@@ -1,5 +1,12 @@
 " ========== Simple Markdown Preview Plugin ==========
 
+" ========== Shared helpers ==========
+
+" Whether the preview can be rendered by glow in a terminal window
+function! s:GlowAvailable()
+  return executable('glow') && has('terminal')
+endfunction
+
 function! ToggleMarkdownPreview()
   " Check if preview window exists
   for winnr in range(1, winnr('$'))
@@ -23,7 +30,7 @@ function! ToggleMarkdownPreview()
   let l:source_winnr = winnr()
   let l:width = float2nr(&columns * 0.5)
   
-  if executable('glow') && has('terminal')
+  if s:GlowAvailable()
     " Create terminal directly with glow
     let l:temp_file = tempname() . '.md'
     let l:content = getline(1, '$')
@@ -85,7 +92,7 @@ function! ToggleMarkdownPreviewInPlace()
   let l:view = winsaveview()
   let l:content = getline(1, '$')
 
-  if executable('glow') && has('terminal')
+  if s:GlowAvailable()
     let l:temp_file = tempname() . '.md'
     call writefile(l:content, l:temp_file)
 
