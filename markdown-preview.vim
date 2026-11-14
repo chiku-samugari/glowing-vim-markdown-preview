@@ -14,6 +14,12 @@ function! s:WriteTempMarkdown(content)
   return l:temp_file
 endfunction
 
+" Build the glow command line (as a list) that renders a:file for a window
+" that is a:win_width columns wide
+function! s:GlowCommand(win_width, file)
+  return ['glow', '-s', 'dark', '-w', string(max([a:win_width - 4, 20])), a:file]
+endfunction
+
 function! ToggleMarkdownPreview()
   " Check if preview window exists
   for winnr in range(1, winnr('$'))
@@ -41,7 +47,7 @@ function! ToggleMarkdownPreview()
     " Create terminal directly with glow
     let l:temp_file = s:WriteTempMarkdown(getline(1, '$'))
     
-    execute 'rightbelow vertical terminal glow -s dark -w ' . (l:width - 4) . ' ' . l:temp_file
+    execute 'rightbelow vertical terminal ' . join(s:GlowCommand(l:width, l:temp_file), ' ')
     execute 'vertical resize ' . l:width
     
     " Position cursor at top after glow completes rendering
@@ -103,7 +109,7 @@ function! ToggleMarkdownPreviewInPlace()
     " Render in a hidden terminal first, so the window is swapped only once
     " the output is complete
     let l:preview_bufnr = term_start(
-          \ ['glow', '-s', 'dark', '-w', string(max([winwidth(0) - 4, 20])), l:temp_file],
+          \ s:GlowCommand(winwidth(0), l:temp_file),
           \ {'hidden': 1, 'term_cols': winwidth(0), 'term_rows': winheight(0),
           \  'term_name': 'Markdown Preview [' . bufname('%') . ']'})
     if l:preview_bufnr == 0
