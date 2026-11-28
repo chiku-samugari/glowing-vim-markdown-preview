@@ -85,6 +85,27 @@ endfunction
 
 " ========== In-place preview (no split) ==========
 
+" Matches (:match, matchadd()) belong to the window, not the buffer, so the
+" ones set for the source buffer would also be applied to the preview shown
+" in the same window (e.g. a trailing-whitespace highlight painting the
+" padding glow puts at the end of each line). Put them aside while the
+" preview is displayed.
+function! s:StashWindowMatches()
+  let w:markdown_preview_saved_matches = getmatches()
+  call clearmatches()
+endfunction
+
+" Give the current window its matches back. Does nothing in a window that
+" has no stashed matches.
+function! s:RestoreWindowMatches()
+  if !exists('w:markdown_preview_saved_matches')
+    return
+  endif
+  call clearmatches()
+  call setmatches(w:markdown_preview_saved_matches)
+  unlet w:markdown_preview_saved_matches
+endfunction
+
 " Replace the current window's content with the preview, and switch back to
 " the markdown buffer when toggled again.
 function! ToggleMarkdownPreviewInPlace()
@@ -148,6 +169,11 @@ function! ToggleMarkdownPreviewInPlace()
   let b:is_markdown_preview_inplace = 1
   let b:markdown_preview_source_bufnr = l:source_bufnr
   let b:markdown_preview_source_view = l:view
+
+  " Restore on BufWinLeave rather than in the toggle, so that leaving the
+  " preview by other means (:bnext, :edit, ...) restores the matches as well
+  call s:StashWindowMatches()
+  autocmd BufWinLeave <buffer> call s:RestoreWindowMatches()
 
   nnoremap <buffer> q :call ToggleMarkdownPreviewInPlace()<CR>
 endfunction
