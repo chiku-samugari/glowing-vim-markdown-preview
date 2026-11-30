@@ -87,6 +87,16 @@ The plugin works out of the box, but you can customize the key mapping if desire
 nnoremap <Leader>mp :MarkdownPreviewToggle<CR>
 ```
 
+### Position sync
+
+The preview opens at the place that corresponds to the cursor position in the markdown buffer. Leaving the in-place preview after moving around in it puts the cursor on the markdown line that corresponds to where you were in the preview; if you did not move, the original position is restored as it was. Closing the split preview never moves the markdown buffer.
+
+The return position is first estimated by interpolation and then corrected by rendering parts of the buffer again (up to 3 times), which is usually exact but takes a moment. To skip the correction and accept a rougher position:
+
+```vim
+let g:markdown_preview_refine_position = 0
+```
+
 ## Examples
 
 The plugin beautifully renders various complex markdown elements through glow:

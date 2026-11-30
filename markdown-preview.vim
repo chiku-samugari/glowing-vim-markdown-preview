@@ -45,7 +45,7 @@ function! s:RenderPreviewBuffer(content, width, height, name)
   " Wait for glow to finish (give up after 5 seconds)
   let l:start = reltime()
   while term_getstatus(l:preview_bufnr) =~# 'running' && reltimefloat(reltime(l:start)) < 5.0
-    call term_wait(l:preview_bufnr, 20)
+    call term_wait(l:preview_bufnr, 5)
   endwhile
   call term_wait(l:preview_bufnr, 20)
   call delete(l:temp_file)
@@ -114,6 +114,84 @@ function! s:SyncPreviewToSource(source_bufnr, content, source_lnum, source_winli
         \ 'preview_lnum': line('.'),
         \ 'preview_last': l:last,
         \ }
+endfunction
+
+" Source line shown at line a:preview_lnum of the preview described by
+" a:sync (the b:markdown_preview_sync of that preview). It does not depend
+" on the current buffer or window.
+"
+" The first estimate interpolates between the position the preview was
+" opened at and the ends of the buffers. Unless turned off with
+" g:markdown_preview_refine_position, it is then corrected by rendering up
+" to the estimated line and comparing, at most s:refine_max_renders times.
+let s:refine_max_renders = 3
+
+function! s:PreviewToSourceLine(sync, preview_lnum)
+  let l:content = getbufline(a:sync.source_bufnr, 1, '$')
+  let l:source_last = len(l:content)
+  if !a:sync.rendered
+    " The raw fallback shows the source lines as they are
+    return min([max([a:preview_lnum, 1]), l:source_last])
+  endif
+
+  " Known pairs of [source line, preview line] around the wanted line
+  if a:preview_lnum <= a:sync.preview_lnum
+    let l:low = [1, 1]
+    let l:high = [a:sync.source_lnum, a:sync.preview_lnum]
+  else
+    let l:low = [a:sync.source_lnum, a:sync.preview_lnum]
+    let l:high = [l:source_last, max([a:sync.preview_last, a:preview_lnum])]
+  endif
+
+  let l:renders = get(g:, 'markdown_preview_refine_position', 1) ? s:refine_max_renders : 0
+  while 1
+    let l:estimate = s:Interpolate(l:low, l:high, a:preview_lnum)
+    if l:renders == 0 || l:high[0] - l:low[0] <= 1
+      break
+    endif
+    let l:renders -= 1
+
+    " Probe a line strictly between the known ones
+    let l:probe = min([max([l:estimate, l:low[0] + 1]), l:high[0] - 1])
+    let l:probe_preview = s:SourceToPreviewLine(l:content, l:probe, a:sync.win_width)
+    if l:probe_preview == 0
+      break
+    elseif l:probe_preview < a:preview_lnum
+      let l:low = [l:probe, l:probe_preview]
+    else
+      let l:high = [l:probe, l:probe_preview]
+    endif
+  endwhile
+  return l:estimate
+endfunction
+
+" Source line for a:preview_lnum by linear interpolation between two
+" [source line, preview line] pairs. A source line is rendered up to the
+" preview line paired with it, so lines past a:low belong to a later one.
+function! s:Interpolate(low, high, preview_lnum)
+  if a:preview_lnum <= a:low[1]
+    return a:low[0]
+  elseif a:preview_lnum >= a:high[1]
+    return a:high[0]
+  endif
+  let l:offset = (a:high[0] - a:low[0]) * (a:preview_lnum - a:low[1])
+  let l:span = a:high[1] - a:low[1]
+  " Round up
+  return a:low[0] + (l:offset + l:span - 1) / l:span
+endfunction
+
+" Called in a preview: the view to give the source window so that it shows
+" what the preview shows now. a:saved_view is the view the source had when
+" the preview was opened; it is returned as is when the cursor has not left
+" the line the preview was opened at, so that a mere open and close does not
+" move anything.
+function! s:SourceViewForPreview(saved_view)
+  let l:sync = b:markdown_preview_sync
+  if line('.') == l:sync.preview_lnum
+    return a:saved_view
+  endif
+  let l:lnum = s:PreviewToSourceLine(l:sync, line('.'))
+  return {'lnum': l:lnum, 'col': 0, 'topline': max([l:lnum - winline() + 1, 1])}
 endfunction
 
 function! ToggleMarkdownPreview()
@@ -207,7 +285,7 @@ function! ToggleMarkdownPreviewInPlace()
   if get(b:, 'is_markdown_preview_inplace', 0)
     let l:preview_bufnr = bufnr('%')
     let l:source_bufnr = b:markdown_preview_source_bufnr
-    let l:view = b:markdown_preview_source_view
+    let l:view = s:SourceViewForPreview(b:markdown_preview_source_view)
 
     if bufexists(l:source_bufnr)
       execute 'buffer! ' . l:source_bufnr
