@@ -20,6 +20,33 @@ function! s:GlowCommand(win_width, file)
   return ['glow', '-s', 'dark', '-w', string(max([a:win_width - 4, 20])), a:file]
 endfunction
 
+" Render a:content with glow in a hidden terminal buffer that is a:width
+" columns and a:height rows, and wait until the output is complete. Returns
+" the number of the terminal buffer, or 0 when glow could not be started.
+function! s:RenderPreviewBuffer(content, width, height)
+  let l:temp_file = s:WriteTempMarkdown(a:content)
+
+  let l:preview_bufnr = term_start(
+        \ s:GlowCommand(a:width, l:temp_file),
+        \ {'hidden': 1, 'term_cols': a:width, 'term_rows': a:height,
+        \  'term_name': 'Markdown Preview [' . bufname('%') . ']'})
+  if l:preview_bufnr == 0
+    call delete(l:temp_file)
+    echoerr 'MarkdownPreview: failed to start glow'
+    return 0
+  endif
+
+  " Wait for glow to finish (give up after 5 seconds)
+  let l:start = reltime()
+  while term_getstatus(l:preview_bufnr) =~# 'running' && reltimefloat(reltime(l:start)) < 5.0
+    call term_wait(l:preview_bufnr, 20)
+  endwhile
+  call term_wait(l:preview_bufnr, 20)
+  call delete(l:temp_file)
+
+  return l:preview_bufnr
+endfunction
+
 " Turn the current (new, empty) buffer into a read-only scratch buffer that
 " shows the raw markdown lines
 function! s:SetupFallbackBuffer(content)
@@ -53,25 +80,27 @@ function! ToggleMarkdownPreview()
   let l:content = getline(1, '$')
   
   if s:GlowAvailable()
-    " Create terminal directly with glow
-    let l:temp_file = s:WriteTempMarkdown(l:content)
-    
-    execute 'rightbelow vertical terminal ' . join(s:GlowCommand(l:width, l:temp_file), ' ')
+    " Render in a hidden terminal first, so the window is opened only once
+    " the output is complete
+    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, l:width, winheight(0))
+    if l:preview_bufnr == 0
+      return
+    endif
+
+    execute 'rightbelow vertical sbuffer ' . l:preview_bufnr
     execute 'vertical resize ' . l:width
-    
-    " Position cursor at top after glow completes rendering
-    call timer_start(500, {-> feedkeys("\<C-\>\<C-n>gg")})
-    
-    " Clean up temp file after delay
-    call timer_start(2000, {-> delete(l:temp_file)})
   else
     " Basic fallback - create buffer with content directly
     execute 'rightbelow vnew'
     execute 'vertical resize ' . l:width
-    
+
     call s:SetupFallbackBuffer(l:content)
   endif
-  
+
+  " Wipe the preview once its window is closed
+  setlocal bufhidden=wipe nobuflisted
+  normal! gg
+
   " Mark this window as preview and store source
   let w:is_markdown_preview = 1
   let w:source_winnr = l:source_winnr
@@ -131,27 +160,12 @@ function! ToggleMarkdownPreviewInPlace()
   let l:content = getline(1, '$')
 
   if s:GlowAvailable()
-    let l:temp_file = s:WriteTempMarkdown(l:content)
-
     " Render in a hidden terminal first, so the window is swapped only once
     " the output is complete
-    let l:preview_bufnr = term_start(
-          \ s:GlowCommand(winwidth(0), l:temp_file),
-          \ {'hidden': 1, 'term_cols': winwidth(0), 'term_rows': winheight(0),
-          \  'term_name': 'Markdown Preview [' . bufname('%') . ']'})
+    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, winwidth(0), winheight(0))
     if l:preview_bufnr == 0
-      call delete(l:temp_file)
-      echoerr 'MarkdownPreview: failed to start glow'
       return
     endif
-
-    " Wait for glow to finish (give up after 5 seconds)
-    let l:start = reltime()
-    while term_getstatus(l:preview_bufnr) =~# 'running' && reltimefloat(reltime(l:start)) < 5.0
-      call term_wait(l:preview_bufnr, 20)
-    endwhile
-    call term_wait(l:preview_bufnr, 20)
-    call delete(l:temp_file)
 
     " 'hide' keeps the source buffer loaded even when it has unsaved changes
     execute 'hide buffer ' . l:preview_bufnr
