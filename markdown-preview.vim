@@ -194,65 +194,147 @@ function! s:SourceViewForPreview(saved_view)
   return {'lnum': l:lnum, 'col': 0, 'topline': max([l:lnum - winline() + 1, 1])}
 endfunction
 
-function! ToggleMarkdownPreview()
-  " Check if preview window exists
+" ========== Split preview ==========
+
+" Number of the split preview window in the current tab page, or 0
+function! s:SplitPreviewWinnr()
   for winnr in range(1, winnr('$'))
     if getwinvar(winnr, 'is_markdown_preview', 0)
-      " Found preview window, close it and return to source
-      let l:source_winnr = getwinvar(winnr, 'source_winnr', 0)
-      execute winnr . 'wincmd w'
-      
-      " Force close the window and its buffer
-      quit!
-      
-      " Return to source window if it exists
-      if l:source_winnr > 0 && l:source_winnr <= winnr('$')
-        execute l:source_winnr . 'wincmd w'
-      endif
-      return
+      return winnr
     endif
   endfor
-  
-  " No preview found, create one
-  let l:source_winnr = winnr()
-  let l:source_bufnr = bufnr('%')
-  let l:source_lnum = line('.')
-  let l:source_winline = winline()
-  let l:width = float2nr(&columns * 0.5)
-  let l:content = getline(1, '$')
-  let l:rendered = s:GlowAvailable()
-  
-  if l:rendered
-    " Render in a hidden terminal first, so the window is opened only once
-    " the output is complete
-    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, l:width, winheight(0), s:PreviewName())
-    if l:preview_bufnr == 0
-      return
-    endif
+  return 0
+endfunction
 
-    execute 'rightbelow vertical sbuffer ' . l:preview_bufnr
-    execute 'vertical resize ' . l:width
+" Window IDs [preview, source] of the split preview in the current tab page.
+" Gives an error message and returns [0, 0] unless both windows exist.
+function! s:SplitPreviewWindows()
+  let l:preview_winnr = s:SplitPreviewWinnr()
+  if l:preview_winnr == 0
+    echohl ErrorMsg | echo 'MarkdownPreview: no split preview is open' | echohl None
+    return [0, 0]
+  endif
+  let l:source_winid = getwinvar(l:preview_winnr, 'markdown_preview_source_winid', 0)
+  if win_id2win(l:source_winid) == 0
+    echohl ErrorMsg | echo 'MarkdownPreview: the source window is gone' | echohl None
+    return [0, 0]
+  endif
+  return [win_getid(l:preview_winnr), l:source_winid]
+endfunction
+
+" What the split preview needs to know about the current (source) window
+function! s:CaptureSource()
+  return {'bufnr': bufnr('%'), 'lnum': line('.'), 'winline': winline(),
+        \ 'content': getline(1, '$'), 'preview_name': s:PreviewName()}
+endfunction
+
+" Display the preview of a:source, rendered for a window of a:width columns
+" and a:height rows, at the position of the source cursor. With a:split it
+" goes to a new window beside the current one, otherwise it replaces the
+" buffer of the current window. Returns 0 when the preview could not be
+" rendered, in which case nothing has changed.
+function! s:ShowSplitPreview(source, width, height, split)
+  let l:rendered = s:GlowAvailable()
+
+  if l:rendered
+    " Render in a hidden terminal first, so the window changes only once
+    " the output is complete
+    let l:preview_bufnr = s:RenderPreviewBuffer(a:source.content, a:width, a:height, a:source.preview_name)
+    if l:preview_bufnr == 0
+      return 0
+    endif
+    execute (a:split ? 'rightbelow vertical sbuffer ' : 'buffer! ') . l:preview_bufnr
   else
     " Basic fallback - create buffer with content directly
-    execute 'rightbelow vnew'
-    execute 'vertical resize ' . l:width
-
-    call s:SetupFallbackBuffer(l:content)
+    execute a:split ? 'rightbelow vnew' : 'enew!'
+    call s:SetupFallbackBuffer(a:source.content)
+  endif
+  if a:split
+    execute 'vertical resize ' . a:width
   endif
 
-  " Wipe the preview once its window is closed
+  " Wipe the preview once it is no longer displayed
   setlocal bufhidden=wipe nobuflisted
-  call s:SyncPreviewToSource(l:source_bufnr, l:content, l:source_lnum, l:source_winline, l:width, l:rendered)
+  call s:SyncPreviewToSource(a:source.bufnr, a:source.content, a:source.lnum, a:source.winline, a:width, l:rendered)
 
-  " Mark this window as preview and store source
-  let w:is_markdown_preview = 1
-  let w:source_winnr = l:source_winnr
-  
   " Simple quit mapping - just close window and return to source
   nnoremap <buffer> q :call ToggleMarkdownPreview()<CR>
   if has('terminal') && &buftype == 'terminal'
     tnoremap <buffer> q <C-\><C-n>:call ToggleMarkdownPreview()<CR>
   endif
+  return 1
+endfunction
+
+function! ToggleMarkdownPreview()
+  let l:preview_winnr = s:SplitPreviewWinnr()
+  if l:preview_winnr
+    " Found preview window, close it and return to source
+    let l:source_winid = getwinvar(l:preview_winnr, 'markdown_preview_source_winid', 0)
+    execute l:preview_winnr . 'wincmd w'
+
+    " Force close the window and its buffer
+    quit!
+
+    " Return to source window if it exists
+    call win_gotoid(l:source_winid)
+    return
+  endif
+
+  " No preview found, create one
+  let l:source_winid = win_getid()
+  if !s:ShowSplitPreview(s:CaptureSource(), float2nr(&columns * 0.5), winheight(0), 1)
+    return
+  endif
+
+  " Mark this window as preview and store source
+  let w:is_markdown_preview = 1
+  let w:markdown_preview_source_winid = l:source_winid
+endfunction
+
+" Render the split preview again from what its source window shows now, and
+" move it to the source cursor position. Works from any window and leaves
+" the cursor in the window it was in.
+function! ReloadMarkdownPreview()
+  let [l:preview_winid, l:source_winid] = s:SplitPreviewWindows()
+  if l:preview_winid == 0
+    return
+  endif
+  let l:current_winid = win_getid()
+
+  call win_gotoid(l:source_winid)
+  let l:source = s:CaptureSource()
+  call win_gotoid(l:preview_winid)
+  call s:ShowSplitPreview(l:source, winwidth(0), winheight(0), 0)
+
+  call win_gotoid(l:current_winid)
+endfunction
+
+" Move the cursor of the source window to the line that the cursor of the
+" split preview is on. Works from any window and leaves the cursor in the
+" window it was in.
+function! SyncMarkdownSourceToPreview()
+  let [l:preview_winid, l:source_winid] = s:SplitPreviewWindows()
+  if l:preview_winid == 0
+    return
+  endif
+  let l:sync = getbufvar(winbufnr(l:preview_winid), 'markdown_preview_sync')
+  if winbufnr(l:source_winid) != l:sync.source_bufnr
+    echohl ErrorMsg | echo 'MarkdownPreview: the source window shows another buffer (reload the preview first)' | echohl None
+    return
+  endif
+  let l:current_winid = win_getid()
+
+  call win_gotoid(l:preview_winid)
+  let l:preview_lnum = line('.')
+  let l:preview_winline = winline()
+  let l:source_lnum = s:PreviewToSourceLine(l:sync, l:preview_lnum)
+
+  call win_gotoid(l:source_winid)
+  " Keep the old position in the jumplist
+  normal! m'
+  call s:ShowLineAt(l:source_lnum, l:preview_winline)
+
+  call win_gotoid(l:current_winid)
 endfunction
 
 " ========== In-place preview (no split) ==========
@@ -357,6 +439,14 @@ augroup MarkdownPreview
   autocmd VimResized * call ResizeMarkdownPreview()
 augroup END
 
+" While a split preview is open, `m reloads it at the source cursor position
+" and `u moves the source to the preview cursor position. Without one, the
+" keys keep their meaning (jump to mark m / u).
+nnoremap <silent> <expr> `m <SID>SplitPreviewWinnr() ? ":\<C-u>call ReloadMarkdownPreview()\<CR>" : '`m'
+nnoremap <silent> <expr> `u <SID>SplitPreviewWinnr() ? ":\<C-u>call SyncMarkdownSourceToPreview()\<CR>" : '`u'
+
 " Command
 command! MarkdownPreviewToggle call ToggleMarkdownPreview()
 command! InPlaceMarkdownPreviewToggle call ToggleMarkdownPreviewInPlace()
+command! MarkdownPreviewReload call ReloadMarkdownPreview()
+command! MarkdownPreviewSyncSource call SyncMarkdownSourceToPreview()

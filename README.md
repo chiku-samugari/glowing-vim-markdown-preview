@@ -66,6 +66,8 @@ cp markdown-preview.vim ~/.config/nvim/plugin/
 ### Commands
 - `:MarkdownPreviewToggle` - Toggle the markdown preview
 - `:InPlaceMarkdownPreviewToggle` - Toggle the preview in the current window (no split); the preview replaces the markdown buffer, and toggling again brings it back
+- `:MarkdownPreviewReload` - Re-render the split preview at the markdown cursor position (see [Position sync](#position-sync))
+- `:MarkdownPreviewSyncSource` - Move the markdown buffer to the split preview's cursor position
 
 ### In Preview Window
 - `q` - Close the preview and return to your markdown file
@@ -96,6 +98,13 @@ The return position is first estimated by interpolation and then corrected by re
 ```vim
 let g:markdown_preview_refine_position = 0
 ```
+
+While a split preview is open, two more operations are available from either window. Both leave the cursor in the window it was in:
+
+- `` `m `` (`:MarkdownPreviewReload`) - Render the preview again from the current content of the markdown buffer, and move it to the markdown cursor position
+- `` `u `` (`:MarkdownPreviewSyncSource`) - Move the markdown buffer to the line the preview cursor is on. The previous position is kept in the jumplist, so ` `` ` goes back to it. If the markdown buffer was edited after the preview was rendered, reload the preview first to get an accurate position
+
+These keys are taken over only while a split preview is open; otherwise they jump to the marks `m` and `u` as usual.
 
 ## Examples
 
