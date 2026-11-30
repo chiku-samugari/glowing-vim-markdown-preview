@@ -20,16 +20,22 @@ function! s:GlowCommand(win_width, file)
   return ['glow', '-s', 'dark', '-w', string(max([a:win_width - 4, 20])), a:file]
 endfunction
 
-" Render a:content with glow in a hidden terminal buffer that is a:width
-" columns and a:height rows, and wait until the output is complete. Returns
+" Buffer name for the preview of the current buffer
+function! s:PreviewName()
+  return 'Markdown Preview [' . bufname('%') . ']'
+endfunction
+
+" Render a:content with glow in a hidden terminal buffer named a:name that
+" is a:width columns and a:height rows, and wait until the output is
+" complete. Returns
 " the number of the terminal buffer, or 0 when glow could not be started.
-function! s:RenderPreviewBuffer(content, width, height)
+function! s:RenderPreviewBuffer(content, width, height, name)
   let l:temp_file = s:WriteTempMarkdown(a:content)
 
   let l:preview_bufnr = term_start(
         \ s:GlowCommand(a:width, l:temp_file),
         \ {'hidden': 1, 'term_cols': a:width, 'term_rows': a:height,
-        \  'term_name': 'Markdown Preview [' . bufname('%') . ']'})
+        \  'term_name': a:name})
   if l:preview_bufnr == 0
     call delete(l:temp_file)
     echoerr 'MarkdownPreview: failed to start glow'
@@ -55,6 +61,61 @@ function! s:SetupFallbackBuffer(content)
   setlocal ft=markdown readonly nomodifiable
 endfunction
 
+" ========== Position sync between source and preview ==========
+
+" Preview line that shows source line a:lnum of a:content, or 0 when it
+" could not be determined. Rendering only the lines up to a:lnum ends with
+" the line in question, so the answer is the last line of that output. It
+" is rendered in a terminal like the preview itself, because glow wraps
+" some lines differently when its output is not a terminal.
+function! s:SourceToPreviewLine(content, lnum, win_width)
+  let l:bufnr = s:RenderPreviewBuffer(a:content[: a:lnum - 1], a:win_width, 24, 'Markdown Preview [measure]')
+  if l:bufnr == 0
+    return 0
+  endif
+  let l:lines = getbufline(l:bufnr, 1, '$')
+  execute 'bwipeout! ' . l:bufnr
+
+  " Skip the margin glow leaves below the output
+  let l:last = len(l:lines)
+  while l:last > 1 && l:lines[l:last - 1] =~# '^\s*$'
+    let l:last -= 1
+  endwhile
+  return l:last
+endfunction
+
+" Put the cursor on line a:lnum of the current window, a:winline screen
+" lines below the top of the window
+function! s:ShowLineAt(lnum, winline)
+  let l:lnum = min([max([a:lnum, 1]), line('$')])
+  call winrestview({'lnum': l:lnum, 'col': 0,
+        \ 'topline': max([l:lnum - a:winline + 1, 1])})
+endfunction
+
+" Called in a preview that was just displayed: move it to the place that
+" corresponds to the source position (a:source_lnum, shown a:source_winline
+" screen lines below the top of its window) and remember how the two relate.
+" a:rendered tells whether the preview is glow output or the raw fallback.
+function! s:SyncPreviewToSource(source_bufnr, content, source_lnum, source_winline, win_width, rendered)
+  let l:last = max([prevnonblank(line('$')), 1])
+
+  let l:lnum = a:rendered ? s:SourceToPreviewLine(a:content, a:source_lnum, a:win_width) : a:source_lnum
+  if l:lnum == 0
+    " glow failed for the partial content: fall back to the proportion
+    let l:lnum = a:source_lnum * l:last / len(a:content)
+  endif
+  call s:ShowLineAt(l:lnum, a:source_winline)
+
+  let b:markdown_preview_sync = {
+        \ 'source_bufnr': a:source_bufnr,
+        \ 'win_width': a:win_width,
+        \ 'rendered': a:rendered,
+        \ 'source_lnum': a:source_lnum,
+        \ 'preview_lnum': line('.'),
+        \ 'preview_last': l:last,
+        \ }
+endfunction
+
 function! ToggleMarkdownPreview()
   " Check if preview window exists
   for winnr in range(1, winnr('$'))
@@ -76,13 +137,17 @@ function! ToggleMarkdownPreview()
   
   " No preview found, create one
   let l:source_winnr = winnr()
+  let l:source_bufnr = bufnr('%')
+  let l:source_lnum = line('.')
+  let l:source_winline = winline()
   let l:width = float2nr(&columns * 0.5)
   let l:content = getline(1, '$')
+  let l:rendered = s:GlowAvailable()
   
-  if s:GlowAvailable()
+  if l:rendered
     " Render in a hidden terminal first, so the window is opened only once
     " the output is complete
-    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, l:width, winheight(0))
+    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, l:width, winheight(0), s:PreviewName())
     if l:preview_bufnr == 0
       return
     endif
@@ -99,7 +164,7 @@ function! ToggleMarkdownPreview()
 
   " Wipe the preview once its window is closed
   setlocal bufhidden=wipe nobuflisted
-  normal! gg
+  call s:SyncPreviewToSource(l:source_bufnr, l:content, l:source_lnum, l:source_winline, l:width, l:rendered)
 
   " Mark this window as preview and store source
   let w:is_markdown_preview = 1
@@ -157,12 +222,15 @@ function! ToggleMarkdownPreviewInPlace()
 
   let l:source_bufnr = bufnr('%')
   let l:view = winsaveview()
+  let l:source_winline = winline()
+  let l:win_width = winwidth(0)
   let l:content = getline(1, '$')
+  let l:rendered = s:GlowAvailable()
 
-  if s:GlowAvailable()
+  if l:rendered
     " Render in a hidden terminal first, so the window is swapped only once
     " the output is complete
-    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, winwidth(0), winheight(0))
+    let l:preview_bufnr = s:RenderPreviewBuffer(l:content, l:win_width, winheight(0), s:PreviewName())
     if l:preview_bufnr == 0
       return
     endif
@@ -178,7 +246,7 @@ function! ToggleMarkdownPreviewInPlace()
 
   " Wipe the preview whenever it is no longer displayed
   setlocal bufhidden=wipe nobuflisted
-  normal! gg
+  call s:SyncPreviewToSource(l:source_bufnr, l:content, l:view.lnum, l:source_winline, l:win_width, l:rendered)
 
   let b:is_markdown_preview_inplace = 1
   let b:markdown_preview_source_bufnr = l:source_bufnr
