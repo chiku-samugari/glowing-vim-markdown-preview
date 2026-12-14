@@ -61,6 +61,182 @@ function! s:SetupFallbackBuffer(content)
   setlocal ft=markdown readonly nomodifiable
 endfunction
 
+" ========== Folding by heading ==========
+
+" Headings of the markdown lines a:content as a list of
+" {'lnum': line of the heading text, 'level': 1-6, 'title': heading text}.
+" Knows ATX (# ...) and setext (underlined) headings, and skips fenced code
+" blocks and the front matter.
+function! s:SourceHeadings(content)
+  let l:headings = []
+  let l:count = len(a:content)
+  let l:idx = 0
+
+  " Front matter: its closing --- must not be taken for a setext underline
+  if l:count > 0 && a:content[0] =~# '^---\s*$'
+    let l:end = match(a:content, '^\%(---\|\.\.\.\)\s*$', 1)
+    if l:end > 0
+      let l:idx = l:end + 1
+    endif
+  endif
+  let l:first = l:idx
+
+  let l:fence = ''
+  while l:idx < l:count
+    let l:line = a:content[l:idx]
+    let l:idx += 1
+
+    if l:fence !=# ''
+      " Closed by a fence of the same character that is at least as long
+      if l:line =~# '^ \{0,3}' . l:fence[0] . '\{' . len(l:fence) . ',}\s*$'
+        let l:fence = ''
+      endif
+      continue
+    endif
+    let l:fence = matchstr(l:line, '^ \{0,3}\zs\%(`\{3,}\|\~\{3,}\)')
+    if l:fence !=# ''
+      continue
+    endif
+
+    let l:atx = matchlist(l:line, '^ \{0,3}\(#\{1,6}\)\%(\s\+\(.\{-}\)\)\?\%(\s\+#\+\)\?\s*$')
+    if !empty(l:atx)
+      call add(l:headings, {'lnum': l:idx, 'level': len(l:atx[1]), 'title': l:atx[2]})
+      continue
+    endif
+
+    " Setext: an underline right below a line of plain paragraph text
+    if l:idx - 2 >= l:first && l:line =~# '^ \{0,3}\%(=\+\|-\+\)\s*$'
+      let l:above = a:content[l:idx - 2]
+      if l:above =~# '\S' && l:above !~# '^\s*\%([-*+>|#]\|\d\+[.)]\s\|`\{3,}\|\~\{3,}\)'
+            \ && (empty(l:headings) || l:headings[-1].lnum != l:idx - 2)
+        call add(l:headings, {'lnum': l:idx - 1,
+              \ 'level': l:line =~# '=' ? 1 : 2,
+              \ 'title': substitute(l:above, '^\s*\|\s*$', '', 'g')})
+      endif
+    endif
+  endwhile
+  return l:headings
+endfunction
+
+" Lines of the current buffer (a preview of a:content) that are headings,
+" as a dictionary of line number to heading level
+function! s:PreviewHeadingLevels(content, rendered)
+  let l:levels = {}
+  let l:headings = s:SourceHeadings(a:content)
+  if !a:rendered
+    " The raw fallback shows the source lines as they are
+    for l:heading in l:headings
+      let l:levels[l:heading.lnum] = l:heading.level
+    endfor
+    return l:levels
+  endif
+
+  " glow shows the headings of level 2 and below with their # marks, at the
+  " left margin (code is indented more, quotes have a bar in front)
+  let l:lines = getline(1, '$')
+  let l:lnum = 0
+  for l:line in l:lines
+    let l:lnum += 1
+    let l:marks = matchstr(l:line, '^  \zs#\{2,6}\ze \S')
+    if l:marks !=# ''
+      let l:levels[l:lnum] = len(l:marks)
+    endif
+  endfor
+
+  " A level 1 heading is a colored bar without any mark: one more column
+  " of indent, then the title. Tell it from other lines indented like that
+  " (table rows) by looking for the titles in the order of the source.
+  let l:idx = 0
+  for l:heading in filter(l:headings, 'v:val.level == 1')
+    " The part of the title that is rendered literally for sure
+    let l:plain = substitute(matchstr(l:heading.title, '^[^`*_~\[\]<>!\\&]*'), '\s\+$', '', '')
+    let l:found = l:idx
+    while l:found < len(l:lines)
+      let l:line = l:lines[l:found]
+      if l:line =~# '^   \S' && !has_key(l:levels, l:found + 1)
+            \ && strpart(l:line, 3, len(l:plain)) ==# l:plain
+        break
+      endif
+      let l:found += 1
+    endwhile
+    " A title that does not turn up is skipped without losing the place
+    if l:found < len(l:lines)
+      let l:levels[l:found + 1] = 1
+      let l:idx = l:found + 1
+    endif
+  endfor
+  return l:levels
+endfunction
+
+" 'foldexpr' of a preview: a fold starts at each heading and lasts until
+" the next heading of the same or a higher level
+function! MarkdownPreviewFoldExpr(lnum)
+  let l:level = get(get(b:, 'markdown_preview_fold_levels', {}), a:lnum, 0)
+  return l:level ? '>' . l:level : '='
+endfunction
+
+" 'foldtext' of a preview: the heading as it is, and the size of the fold
+function! MarkdownPreviewFoldText()
+  let l:heading = substitute(getline(v:foldstart), '[[:space:] ]\+$', '', '')
+  return l:heading . '  [+' . (v:foldend - v:foldstart) . ' lines] '
+endfunction
+
+" Text that identifies each heading of the current preview: its line with
+" the number of earlier headings that look the same, for those that repeat.
+" Returns a dictionary of line number to that text.
+function! s:PreviewHeadingKeys()
+  let l:keys = {}
+  let l:seen = {}
+  for l:lnum in sort(map(keys(b:markdown_preview_fold_levels), 'str2nr(v:val)'), 'n')
+    let l:text = substitute(getline(l:lnum), '^\s*\|[[:space:] ]*$', '', 'g')
+    let l:seen[l:text] = get(l:seen, l:text, 0) + 1
+    let l:keys[l:lnum] = l:seen[l:text] . ':' . l:text
+  endfor
+  return l:keys
+endfunction
+
+" Called in a preview: the headings whose folds are closed now (as the
+" texts of s:PreviewHeadingKeys()), to be given to s:SetupPreviewFolds() of
+" the preview that replaces this one
+function! s:ClosedPreviewFolds()
+  if !exists('b:markdown_preview_fold_levels')
+    return []
+  endif
+  let l:closed = []
+  for [l:lnum, l:key] in items(s:PreviewHeadingKeys())
+    if foldclosed(l:lnum) == l:lnum
+      call add(l:closed, l:key)
+    endif
+  endfor
+  return l:closed
+endfunction
+
+" Called in a preview that was just displayed: make its sections foldable
+" with the usual fold commands (za, zc, zo, zM, zR, zj, zk, ...). All folds
+" start open, except the ones of the headings in a:closed.
+" g:markdown_preview_fold = 0 turns the folding off.
+function! s:SetupPreviewFolds(content, rendered, closed)
+  if !has('folding') || !get(g:, 'markdown_preview_fold', 1)
+    return
+  endif
+  let b:markdown_preview_fold_levels = s:PreviewHeadingLevels(a:content, a:rendered)
+
+  setlocal foldmethod=expr foldexpr=MarkdownPreviewFoldExpr(v:lnum)
+  setlocal foldtext=MarkdownPreviewFoldText() foldlevel=99 foldminlines=0
+  setlocal foldenable
+
+  if empty(a:closed)
+    return
+  endif
+  " From the bottom, so that the folds inside a closed one close as well
+  let l:keys = s:PreviewHeadingKeys()
+  for l:lnum in reverse(sort(map(keys(l:keys), 'str2nr(v:val)'), 'n'))
+    if index(a:closed, l:keys[l:lnum]) >= 0 && foldlevel(l:lnum) > 0
+      execute l:lnum . 'foldclose'
+    endif
+  endfor
+endfunction
+
 " ========== Position sync between source and preview ==========
 
 " Preview line that shows source line a:lnum of a:content, or 0 when it
@@ -90,6 +266,10 @@ function! s:ShowLineAt(lnum, winline)
   let l:lnum = min([max([a:lnum, 1]), line('$')])
   call winrestview({'lnum': l:lnum, 'col': 0,
         \ 'topline': max([l:lnum - a:winline + 1, 1])})
+  " The line may be inside a closed fold
+  if has('folding')
+    normal! zv
+  endif
 endfunction
 
 " Called in a preview that was just displayed: move it to the place that
@@ -235,6 +415,8 @@ endfunction
 " rendered, in which case nothing has changed.
 function! s:ShowSplitPreview(source, width, height, split)
   let l:rendered = s:GlowAvailable()
+  " A preview that is being replaced hands its closed folds over
+  let l:closed = a:split ? [] : s:ClosedPreviewFolds()
 
   if l:rendered
     " Render in a hidden terminal first, so the window changes only once
@@ -255,6 +437,7 @@ function! s:ShowSplitPreview(source, width, height, split)
 
   " Wipe the preview once it is no longer displayed
   setlocal bufhidden=wipe nobuflisted
+  call s:SetupPreviewFolds(a:source.content, l:rendered, l:closed)
   call s:SyncPreviewToSource(a:source.bufnr, a:source.content, a:source.lnum, a:source.winline, a:width, l:rendered)
 
   " Simple quit mapping - just close window and return to source
@@ -406,6 +589,7 @@ function! ToggleMarkdownPreviewInPlace()
 
   " Wipe the preview whenever it is no longer displayed
   setlocal bufhidden=wipe nobuflisted
+  call s:SetupPreviewFolds(l:content, l:rendered, [])
   call s:SyncPreviewToSource(l:source_bufnr, l:content, l:view.lnum, l:source_winline, l:win_width, l:rendered)
 
   let b:is_markdown_preview_inplace = 1

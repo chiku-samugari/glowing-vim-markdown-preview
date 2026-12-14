@@ -71,6 +71,7 @@ cp markdown-preview.vim ~/.config/nvim/plugin/
 
 ### In Preview Window
 - `q` - Close the preview and return to your markdown file
+- `za`, `zc`, `zo`, `zM`, `zR`, ... - Fold and unfold the sections (see [Folding](#folding))
 
 ## How It Works
 
@@ -105,6 +106,16 @@ While a split preview is open, two more operations are available from either win
 - `` `u `` (`:MarkdownPreviewSyncSource`) - Move the markdown buffer to the line the preview cursor is on. The previous position is kept in the jumplist, so ` `` ` goes back to it. If the markdown buffer was edited after the preview was rendered, reload the preview first to get an accurate position
 
 These keys are taken over only while a split preview is open; otherwise they jump to the marks `m` and `u` as usual.
+
+### Folding
+
+Each heading of the preview starts a fold that lasts until the next heading of the same or a higher level, so the sections can be folded with Vim's usual fold commands in the preview window: `za` toggles the section under the cursor, `zc` / `zo` close and open it, `zM` / `zR` close and open all of them, and `zj` / `zk` move between sections. All sections start open. Reloading the split preview keeps the closed sections closed, except the one the markdown cursor is in.
+
+To turn the folding off:
+
+```vim
+let g:markdown_preview_fold = 0
+```
 
 ## Examples
 
